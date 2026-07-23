@@ -3,7 +3,7 @@
  * Inspired by: https://21st.dev/magicui/sparkles-text/default
  */
 "use client";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +16,8 @@ interface Sparkle {
   scale: number;
   lifespan: number;
 }
+
+const DEFAULT_COLORS = ["#FFD700", "#FFA500", "#FF69B4", "#00CED1", "#7B68EE"];
 
 function generateSparkle(colors: string[]): Sparkle {
   return {
@@ -31,7 +33,7 @@ function generateSparkle(colors: string[]): Sparkle {
 
 export function SparklesText({
   text,
-  colors = ["#FFD700", "#FFA500", "#FF69B4", "#00CED1", "#7B68EE"],
+  colors = DEFAULT_COLORS,
   className,
   sparklesCount = 10,
 }: {
@@ -43,8 +45,13 @@ export function SparklesText({
   const [sparkles, setSparkles] = useState<Sparkle[]>([]);
 
   useEffect(() => {
-    const initSparkles = Array.from({ length: sparklesCount }, () => generateSparkle(colors));
-    setSparkles(initSparkles);
+    const animationFrame = requestAnimationFrame(() => {
+      const initialSparkles = Array.from(
+        { length: sparklesCount },
+        () => generateSparkle(colors)
+      );
+      setSparkles(initialSparkles);
+    });
 
     const interval = setInterval(() => {
       setSparkles((prev) => {
@@ -56,7 +63,10 @@ export function SparklesText({
       });
     }, 400);
 
-    return () => clearInterval(interval);
+    return () => {
+      cancelAnimationFrame(animationFrame);
+      clearInterval(interval);
+    };
   }, [colors, sparklesCount]);
 
   return (

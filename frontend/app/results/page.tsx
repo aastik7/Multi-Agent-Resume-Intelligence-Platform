@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Download, Copy, Check, ArrowLeft, ChevronDown, ChevronUp,
   Loader2, AlertCircle, TrendingUp, Target, Globe, FileText,
-  Mail, CheckCircle2, XCircle, Sparkles, AlertTriangle,
+  Mail, CheckCircle2, XCircle, AlertTriangle,
 } from "lucide-react";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { AnimatedGridPattern } from "@/components/ui/animated-grid-pattern";
@@ -20,7 +20,17 @@ interface SkillAnalysis {
   missing_skills: string[];
   missing_preferred?: string[];
   alignment_insights: string[];
-  partial_matches?: { jd_skill: string; candidate_skill: string; score: number }[];
+  partial_matches?: {
+    jd_skill: string;
+    candidate_skill: string;
+    score: number;
+    match_method?: "exact" | "semantic";
+  }[];
+  score_breakdown?: {
+    required: { matched: number; total: number; coverage: number; weight: number };
+    preferred: { matched: number; total: number; coverage: number; weight: number };
+  };
+  semantic_threshold?: number;
 }
 
 interface Results {
@@ -267,8 +277,28 @@ function ResultsContent() {
             transition={{ delay: 0.1 }}
             className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-white/[0.02] p-6"
           >
-            <p className="mb-4 text-xs uppercase tracking-widest text-white/30">Fit Score</p>
+            <p className="mb-4 text-xs uppercase tracking-widest text-white/30">Skill Alignment</p>
             <ScoreRing score={score} />
+            {sa?.score_breakdown && (
+              <div className="mt-4 w-full space-y-1.5 border-t border-white/[0.06] pt-3 text-[11px]">
+                {sa.score_breakdown.required.total > 0 && (
+                  <div className="flex justify-between text-white/35">
+                    <span>Required · {sa.score_breakdown.required.weight}% weight</span>
+                    <span className="tabular-nums text-white/55">
+                      {sa.score_breakdown.required.matched}/{sa.score_breakdown.required.total}
+                    </span>
+                  </div>
+                )}
+                {sa.score_breakdown.preferred.total > 0 && (
+                  <div className="flex justify-between text-white/35">
+                    <span>Preferred · {sa.score_breakdown.preferred.weight}% weight</span>
+                    <span className="tabular-nums text-white/55">
+                      {sa.score_breakdown.preferred.matched}/{sa.score_breakdown.preferred.total}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </motion.div>
 
           {/* Matched */}

@@ -5,11 +5,11 @@ Parses a job description to extract required skills, preferred skills,
 ATS keywords, responsibilities, and role metadata using the configured LLM.
 """
 
-import json
 import logging
 from langchain_core.messages import HumanMessage, SystemMessage
 from backend.llm_provider import get_llm
-from backend.models.schemas import AgentState
+from backend.models.schemas import AgentState, ParsedJD
+from backend.utils.structured_output import parse_model_output
 
 logger = logging.getLogger(__name__)
 
@@ -52,16 +52,7 @@ def run_jd_analyzer(state: AgentState) -> AgentState:
 
     try:
         response = llm.invoke(messages)
-        raw = response.content.strip()
-
-        # Strip markdown code fences if present
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        raw = raw.strip()
-
-        parsed = json.loads(raw)
+        parsed = parse_model_output(response.content, ParsedJD)
         logger.info("✅ Agent 2: JD analyzed successfully.")
         return {
             **state,

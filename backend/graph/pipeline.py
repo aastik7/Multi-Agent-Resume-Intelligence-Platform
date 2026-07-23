@@ -44,7 +44,7 @@ AGENT_META = {
     },
     "skill_gap_analyzer": {
         "label": "Skill Gap Analyzer",
-        "description": "Computing semantic similarity and fit score via cosine similarity...",
+        "description": "Computing explainable exact and semantic skill alignment...",
         "icon": "📊",
     },
     "resume_generator": {
@@ -60,10 +60,27 @@ AGENT_META = {
 }
 
 
+def _emit_event(
+    event_loop: asyncio.AbstractEventLoop,
+    queue: asyncio.Queue | None,
+    event: dict,
+) -> None:
+    """
+    Safely bridge a worker thread to the FastAPI event loop.
+
+    asyncio.Queue is not thread-safe, so worker nodes schedule queue writes on
+    the loop that owns the queue instead of mutating it directly.
+    """
+    if queue is None or event_loop.is_closed():
+        return
+    event_loop.call_soon_threadsafe(queue.put_nowait, event)
+
+
 def _make_node_with_events(
     agent_key: str,
     agent_fn: Callable,
     event_queues: dict,
+    event_loop: asyncio.AbstractEventLoop,
 ) -> Callable:
     """
     Wrap an agent function to emit SSE events before/after execution.
@@ -76,8 +93,8 @@ def _make_node_with_events(
         meta = AGENT_META.get(agent_key, {})
 
         # Emit "agent_start" event
-        if queue:
-            queue.put_nowait({
+        if queue is not None:
+            _emit_event(event_loop, queue, {
                 "event": "agent_start",
                 "agent": agent_key,
                 "label": meta.get("label", agent_key),
@@ -89,8 +106,8 @@ def _make_node_with_events(
         result = agent_fn(state)
 
         # Emit "agent_done" event
-        if queue:
-            queue.put_nowait({
+        if queue is not None:
+            _emit_event(event_loop, queue, {
                 "event": "agent_done",
                 "agent": agent_key,
                 "label": meta.get("label", agent_key),
@@ -104,7 +121,10 @@ def _make_node_with_events(
     return node
 
 
-def build_pipeline(event_queues: dict) -> StateGraph:
+def build_pipeline(
+    event_queues: dict,
+    event_loop: asyncio.AbstractEventLoop,
+) -> StateGraph:
     """
     Build and compile the LangGraph StateGraph pipeline.
 
@@ -116,27 +136,45 @@ def build_pipeline(event_queues: dict) -> StateGraph:
     # ── Register agent nodes ─────────────────────────────────────────────────
     graph.add_node(
         "resume_parser",
-        _make_node_with_events("resume_parser", run_resume_parser, event_queues),
+        _make_node_with_events(
+            "resume_parser", run_resume_parser, event_queues, event_loop
+        ),
     )
     graph.add_node(
         "jd_analyzer",
-        _make_node_with_events("jd_analyzer", run_jd_analyzer, event_queues),
+        _make_node_with_events(
+            "jd_analyzer", run_jd_analyzer, event_queues, event_loop
+        ),
     )
     graph.add_node(
         "web_researcher",
-        _make_node_with_events("web_researcher", run_web_researcher, event_queues),
+        _make_node_with_events(
+            "web_researcher", run_web_researcher, event_queues, event_loop
+        ),
     )
     graph.add_node(
         "skill_gap_analyzer",
-        _make_node_with_events("skill_gap_analyzer", run_skill_gap_analyzer, event_queues),
+        _make_node_with_events(
+            "skill_gap_analyzer",
+            run_skill_gap_analyzer,
+            event_queues,
+            event_loop,
+        ),
     )
     graph.add_node(
         "resume_generator",
-        _make_node_with_events("resume_generator", run_resume_generator, event_queues),
+        _make_node_with_events(
+            "resume_generator", run_resume_generator, event_queues, event_loop
+        ),
     )
     graph.add_node(
         "cover_letter_generator",
-        _make_node_with_events("cover_letter_generator", run_cover_letter_generator, event_queues),
+        _make_node_with_events(
+            "cover_letter_generator",
+            run_cover_letter_generator,
+            event_queues,
+            event_loop,
+        ),
     )
 
     # ── Sequential edges ─────────────────────────────────────────────────────
@@ -157,6 +195,7 @@ def run_pipeline_sync(
     job_description: str,
     event_queues: dict,
     results_store: dict,
+    event_loop: asyncio.AbstractEventLoop,
 ) -> None:
     """
     Run the full agent pipeline synchronously (called from a background thread).
@@ -164,7 +203,7 @@ def run_pipeline_sync(
     """
     logger.info(f"🚀 Pipeline starting for job_id={job_id}")
 
-    pipeline = build_pipeline(event_queues)
+    pipeline = build_pipeline(event_queues, event_loop)
 
     initial_state: AgentState = {
         "resume_text": resume_text,
@@ -187,8 +226,8 @@ def run_pipeline_sync(
 
         # Signal pipeline completion
         queue = event_queues.get(job_id)
-        if queue:
-            queue.put_nowait({
+        if queue is not None:
+            _emit_event(event_loop, queue, {
                 "event": "pipeline_done",
                 "agent": "pipeline",
                 "label": "Analysis Complete",
@@ -202,8 +241,8 @@ def run_pipeline_sync(
         logger.error(f"❌ Pipeline error for job_id={job_id}: {e}")
         results_store[job_id] = {**initial_state, "errors": [str(e)]}
         queue = event_queues.get(job_id)
-        if queue:
-            queue.put_nowait({
+        if queue is not None:
+            _emit_event(event_loop, queue, {
                 "event": "error",
                 "agent": "pipeline",
                 "label": "Pipeline Error",

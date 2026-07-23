@@ -86,8 +86,10 @@ class SkillAnalysis(BaseModel):
     fit_score: float = Field(..., ge=0, le=100)
     matched_skills: list[str] = Field(default_factory=list)
     missing_skills: list[str] = Field(default_factory=list)
-    partial_matches: list[dict] = Field(default_factory=list)  # [{candidate_skill, jd_skill, score}]
+    partial_matches: list[dict] = Field(default_factory=list)  # includes exact/semantic method
     alignment_insights: list[str] = Field(default_factory=list)
+    score_breakdown: dict = Field(default_factory=dict)
+    semantic_threshold: float = Field(default=0.55, ge=0, le=1)
 
 
 # ---------------------------------------------------------------------------

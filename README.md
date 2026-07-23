@@ -1,170 +1,273 @@
 # Multi-Agent Resume Intelligence Platform
 
-> A sequential multi-agent pipeline using **LangGraph** that parses resumes, runs real-time web research via **Tavily Search**, performs semantic skill-gap analysis via **cosine similarity**, and generates ATS-optimized resumes and cover letters — all served through a **Next.js** frontend with real-time SSE streaming.
+An explainable, event-driven AI workflow that turns a résumé and job description
+into a structured skill-alignment report, current market context, an
+ATS-conscious résumé rewrite, and a tailored cover letter.
 
----
+The project is built as a six-stage LangGraph workflow behind FastAPI, with
+real-time progress streamed to a Next.js interface through Server-Sent Events
+(SSE). It combines LLM reasoning with deterministic scoring rather than asking
+one model to produce an opaque answer.
 
-## Architecture
+## Why this project is more than an LLM wrapper
 
+- **Specialized workflow:** six bounded agents share a typed state instead of
+  using one oversized prompt.
+- **Contract-validated outputs:** LLM JSON is extracted defensively and
+  validated with Pydantic before another agent can consume it.
+- **Explainable hybrid matching:** exact normalized matches are resolved first;
+  MiniLM embeddings and cosine similarity handle semantic variants.
+- **Auditable scoring:** required and preferred skill coverage, weights, match
+  method, and semantic threshold are returned with the score.
+- **Safe async bridge:** blocking LLM/LangGraph work runs in a worker pool while
+  events are scheduled safely onto FastAPI's event loop for SSE delivery.
+- **Evidence-grounded generation:** prompts explicitly prohibit invented
+  metrics, skills, employers, and achievements.
+- **Graceful degradation:** Tavily research can fail or be unconfigured without
+  preventing the remaining stages from completing.
+- **Provider portability:** Gemini and OpenAI are selected through configuration
+  without changing agent code.
+
+## System architecture
+
+```mermaid
+flowchart LR
+    U["Browser · Next.js 16"] -->|"POST multipart"| API["FastAPI API"]
+    API -->|"202 + job_id"| U
+    API --> POOL["ThreadPoolExecutor"]
+    POOL --> GRAPH["LangGraph StateGraph"]
+
+    GRAPH --> A1["1 · Resume Parser"]
+    A1 --> A2["2 · JD Analyzer"]
+    A2 --> A3["3 · Web Researcher"]
+    A3 --> A4["4 · Skill Gap Analyzer"]
+    A4 --> A5["5 · Resume Generator"]
+    A5 --> A6["6 · Cover Letter Generator"]
+
+    A1 -.-> STATE["Shared typed AgentState"]
+    A2 -.-> STATE
+    A3 -.-> STATE
+    A4 -.-> STATE
+    A5 -.-> STATE
+    A6 -.-> STATE
+
+    GRAPH -->|"thread-safe event handoff"| Q["asyncio.Queue per job"]
+    Q -->|"SSE progress stream"| U
+    GRAPH --> STORE["In-memory result store"]
+    STORE -->|"GET results/job_id"| U
 ```
-User (Next.js)
-    ↓ REST + SSE
-FastAPI Backend
-    ↓ LangGraph StateGraph
-┌──────────────────────────────────────────────────┐
-│  Agent 1: Resume Parser       (LLM)              │
-│  Agent 2: JD Analyzer         (LLM)              │
-│  Agent 3: Web Researcher      (Tavily Search)    │
-│  Agent 4: Skill Gap Analyzer  (cosine similarity)│
-│  Agent 5: Resume Generator    (LLM)              │
-│  Agent 6: Cover Letter Gen.   (LLM)              │
-└──────────────────────────────────────────────────┘
+
+### End-to-end request flow
+
+1. The browser submits résumé text or a PDF plus a job description.
+2. FastAPI validates file type, upload size, extracted text, and request length.
+3. The API creates a UUID job, allocates its event queue, returns HTTP `202`, and
+   moves the blocking workflow to a bounded worker pool.
+4. LangGraph passes a shared `AgentState` through six deterministic stages.
+5. Each stage emits `agent_start` and `agent_done` events. Because the graph runs
+   in a worker thread, event writes use `call_soon_threadsafe` to return to the
+   owning asyncio event loop.
+6. The browser consumes those events through native `EventSource` while the API
+   remains responsive.
+7. The final graph state is stored by job ID and fetched by the results page.
+
+## The six agents
+
+| Stage | Responsibility | Main output |
+|---|---|---|
+| Resume Parser | Converts unstructured résumé text into validated candidate data | Skills, experience, education, contact data |
+| JD Analyzer | Separates must-have and nice-to-have requirements | Required/preferred skills, ATS terms, role metadata |
+| Web Researcher | Enriches the analysis with current role and market context | Trends, in-demand skills, source URLs |
+| Skill Gap Analyzer | Runs exact and semantic matching, then deterministic weighting | Alignment score, gaps, match evidence, breakdown |
+| Resume Generator | Reorders and rewrites supplied evidence for the target role | Editable ATS-conscious résumé |
+| Cover Letter Generator | Connects candidate evidence to role requirements | Editable, role-specific cover letter |
+
+## Explainable skill scoring
+
+The scoring path is deliberately split between deterministic code and LLM
+reasoning:
+
+1. Skill labels are normalized and deduplicated.
+2. Exact normalized matches receive a score of `1.0` and method `exact`.
+3. Remaining JD skills and candidate skills are embedded with
+   `all-MiniLM-L6-v2`.
+4. Each remaining JD skill is compared against every candidate skill using
+   cosine similarity.
+5. A configurable threshold (default `0.55`) decides whether the best semantic
+   candidate is a match.
+6. When both categories exist, required coverage contributes 70% and preferred
+   coverage contributes 30%.
+7. If a JD only has one category, that category receives 100% of the weight.
+   This avoids the earlier edge case where a perfect required-only match could
+   never score above 70.
+
+The returned breakdown makes the result inspectable:
+
+```json
+{
+  "fit_score": 85.0,
+  "score_breakdown": {
+    "required": { "matched": 4, "total": 5, "coverage": 80.0, "weight": 70 },
+    "preferred": { "matched": 2, "total": 2, "coverage": 100.0, "weight": 30 }
+  },
+  "semantic_threshold": 0.55
+}
 ```
 
----
+This is a **skill-alignment score**, not a hiring probability. Experience
+quality, seniority, interview performance, and company-specific evaluation are
+outside its scope.
 
-## Tech Stack
+## Tech stack
 
-| Component | Technology |
-|---|---|
-| Backend | Python 3.11, FastAPI |
-| Agent Orchestration | LangGraph (StateGraph) |
-| LLM | Google Gemini or OpenAI (switchable) |
-| Web Research | Tavily Search API |
-| Semantic Analysis | sentence-transformers (all-MiniLM-L6-v2) |
-| Frontend | Next.js 14 (App Router), TypeScript, Tailwind |
-| Real-time Updates | Server-Sent Events (SSE) |
-| PDF Parsing | PyMuPDF (fitz) |
-| Containerization | Docker + Docker Compose |
+| Layer | Technology | Reason |
+|---|---|---|
+| Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4 | Typed, interactive App Router UI |
+| API | FastAPI, Python 3.11, Pydantic 2 | Async streaming and validated contracts |
+| Orchestration | LangGraph `StateGraph` | Explicit workflow nodes and shared state |
+| LLM adapter | LangChain with Gemini or OpenAI | Provider-neutral agent interface |
+| Retrieval | Tavily Search API | Current external market context |
+| Semantic matching | sentence-transformers, NumPy, scikit-learn | Local embeddings and cosine similarity |
+| Document ingestion | PyMuPDF | PDF text extraction |
+| Live updates | SSE, `asyncio.Queue`, `EventSource` | One-way progress without WebSocket complexity |
+| Runtime | Docker, Docker Compose | Reproducible two-service environment |
 
----
+## API
 
-## Quick Start
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/api/analyze` | Validate input, start a job, return `202` and `job_id` |
+| `GET` | `/api/stream/{job_id}` | Stream agent lifecycle events through SSE |
+| `GET` | `/api/results/{job_id}` | Return the consolidated final state |
+| `GET` | `/api/health` | Report service, provider, Tavily, and version status |
+| `GET` | `/api/provider` | Report the active model provider |
 
-### 1. Clone & configure
+Interactive OpenAPI documentation is available at
+`http://localhost:8000/docs`.
+
+## Run locally
+
+### Docker Compose
 
 ```bash
-# Copy environment file
 cp .env.example .env
-
-# Edit .env with your API keys:
-#   GEMINI_API_KEY or OPENAI_API_KEY
-#   TAVILY_API_KEY  (get free at https://tavily.com)
-#   LLM_PROVIDER=gemini  (or "openai")
+# Add at least one configured LLM API key.
+docker compose up --build
 ```
 
-> ⚠️ **REMINDER**: Get your FREE Tavily API key at https://tavily.com
-> Without it, the web research step is gracefully skipped and everything else still works.
+- Frontend: `http://localhost:3000`
+- Backend: `http://localhost:8000`
+- OpenAPI: `http://localhost:8000/docs`
 
-### 2. Run with Docker (recommended)
+The frontend API URL is a Next.js public build-time variable, so Compose passes
+`NEXT_PUBLIC_API_URL` as a Docker build argument. The browser-facing default is
+`http://localhost:8000`; the internal Docker hostname `backend` is not exposed
+to the user's browser.
+
+### Local development
 
 ```bash
-docker-compose up --build
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r backend/requirements.txt
+python -m uvicorn backend.main:app --reload --port 8000
 ```
 
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000
-- Swagger docs: http://localhost:8000/docs
+In another terminal:
 
-### 3. Run locally (development)
-
-**Backend:**
-```bash
-cd backend
-pip install -r requirements.txt
-
-# Set env vars (copy from .env.example)
-# Then run:
-python -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-**Frontend:**
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
-# Runs at http://localhost:3000
 ```
 
----
+## Configuration
 
-## Switching LLM Providers
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `gemini` | Select `gemini` or `openai` |
+| `GEMINI_MODEL` | `gemini-1.5-flash` | Gemini model identifier |
+| `OPENAI_MODEL` | `gpt-4o` | OpenAI model identifier |
+| `TAVILY_API_KEY` | none | Enables live web research |
+| `SKILL_MATCH_THRESHOLD` | `0.55` | Minimum semantic cosine similarity |
+| `MAX_UPLOAD_MB` | `5` | Upload safety limit |
+| `MAX_TEXT_CHARS` | `100000` | Extracted input safety limit |
+| `CORS_ORIGINS` | `http://localhost:3000` | Allowed browser origins |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Browser-visible API base URL |
 
-In your `.env` file:
+## Tests and verification
+
+The backend includes deterministic unit tests for the two high-risk boundaries:
+LLM structured-output parsing and weighted skill scoring.
 
 ```bash
-# Use Gemini (default — free at aistudio.google.com)
-LLM_PROVIDER=gemini
-GEMINI_API_KEY=your_key_here
-GEMINI_MODEL=gemini-1.5-flash   # or gemini-1.5-pro
-
-# Use OpenAI instead
-LLM_PROVIDER=openai
-OPENAI_API_KEY=your_key_here
-OPENAI_MODEL=gpt-4o             # or gpt-4o-mini
+python -m unittest discover -s backend/tests -v
+python -m compileall -q backend
+cd frontend
+npm run lint
+npm run build
 ```
 
-No code changes needed — the `llm_provider.py` factory handles everything.
+## Design decisions and trade-offs
 
----
+### Why SSE instead of WebSockets?
 
-## API Reference
+Progress is one-directional: server to browser. SSE provides automatic browser
+reconnection, a simple HTTP transport, and native `EventSource` support without
+the lifecycle overhead of a bidirectional socket.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/analyze` | Start pipeline (multipart form: `resume_text`/`resume_file` + `job_description`) |
-| GET | `/api/stream/{job_id}` | SSE stream of real-time agent events |
-| GET | `/api/results/{job_id}` | Fetch final structured results |
-| GET | `/api/health` | Health check + provider info |
+### Why a worker pool?
 
----
+FastAPI's event loop should not be blocked by synchronous LLM, embedding, and
+LangGraph calls. A bounded pool isolates that work while the async server keeps
+streaming and accepting requests.
 
-## Interview Talking Points
+### Why not let the LLM calculate the score?
 
-### What is LangGraph?
-LangGraph is a library built on top of LangChain for building **stateful, multi-actor applications** with LLMs. Instead of a simple chain, it uses a `StateGraph` — a directed graph where each node is an agent function that reads from and writes to a shared `TypedDict` state object. This enables sophisticated workflows like sequential pipelines, branching logic, and human-in-the-loop patterns.
+An LLM-generated number is difficult to reproduce or audit. Deterministic
+coverage and weighting make the score testable; the LLM is reserved for
+extraction and human-readable coaching.
 
-### How does the cosine similarity work?
-Each skill (from the resume and JD) is encoded into a **dense vector embedding** using `sentence-transformers`' `all-MiniLM-L6-v2` model — a 384-dimensional representation capturing semantic meaning. We then compute the **cosine similarity** between each JD skill vector and all candidate skill vectors. If the maximum similarity exceeds a threshold (0.55), the JD skill is considered "matched," even if the exact wording differs (e.g., "React.js" ≈ "React" ≈ "ReactJS").
+### Why sequential agents?
 
-### What is Tavily Search?
-Tavily is an AI-optimized search API designed specifically for LLM agents. Unlike a raw Google search, Tavily returns clean, structured content without ads/noise. Agent 3 queries it for current job market trends and in-demand skills for the target role, which then informs both the ATS resume rewrite and cover letter.
+The current graph favors simple state transitions, deterministic progress, and
+easy debugging. Resume parsing and JD parsing are independent and could run in
+parallel in a future graph, while downstream scoring and generation must wait
+for their outputs.
 
-### How does SSE streaming work?
-The backend uses FastAPI's `StreamingResponse` with `text/event-stream` media type. When a job starts, it creates an `asyncio.Queue` keyed by `job_id`. The LangGraph pipeline runs in a background thread via `ThreadPoolExecutor`. Each agent emits events to the queue (before and after running). The SSE endpoint streams from this queue to the frontend using `await asyncio.wait_for(queue.get(), timeout=30)`. The Next.js frontend connects via the browser's native `EventSource` API.
+### What is intentionally prototype-scale?
 
-### Why FastAPI + background threads?
-FastAPI is async-native, which is perfect for SSE. But LangGraph/LLM calls are synchronous (blocking). By running the pipeline in a `ThreadPoolExecutor` thread and using `asyncio.Queue` as the bridge, we keep the event loop unblocked for streaming while the heavy LLM work runs in parallel.
+Jobs, queues, and results live in one process. That keeps the résumé project
+easy to run, but it means jobs are lost on restart and cannot be shared across
+multiple API replicas. A production version would use Redis for job/event state,
+an external worker system for durable execution, object storage for documents,
+authentication, encryption, rate limits, observability, and retention/deletion
+policies for personal data.
 
----
+## Repository layout
 
-## Project Structure
+```text
+backend/
+├── agents/                 # Six bounded workflow stages
+├── graph/pipeline.py       # LangGraph topology + thread-safe SSE events
+├── models/schemas.py       # Shared state and Pydantic contracts
+├── services/skill_scoring.py
+├── utils/structured_output.py
+├── tests/
+├── llm_provider.py
+└── main.py                 # FastAPI boundary and background execution
 
+frontend/
+├── app/page.tsx            # Input workflow
+├── app/analysis/page.tsx   # Live SSE progress
+├── app/results/page.tsx    # Explainable result dashboard
+└── components/ui/
 ```
-├── backend/
-│   ├── agents/
-│   │   ├── resume_parser.py       # Agent 1
-│   │   ├── jd_analyzer.py         # Agent 2
-│   │   ├── web_researcher.py      # Agent 3 (Tavily)
-│   │   ├── skill_gap_analyzer.py  # Agent 4 (cosine similarity)
-│   │   ├── resume_generator.py    # Agent 5
-│   │   └── cover_letter_generator.py # Agent 6
-│   ├── graph/
-│   │   └── pipeline.py            # LangGraph StateGraph
-│   ├── models/
-│   │   └── schemas.py             # Pydantic schemas + AgentState
-│   ├── llm_provider.py            # Gemini/OpenAI factory
-│   ├── main.py                    # FastAPI app + SSE
-│   ├── requirements.txt
-│   └── Dockerfile
-├── frontend/
-│   ├── app/
-│   │   ├── page.tsx               # Upload page
-│   │   ├── analysis/page.tsx      # SSE real-time tracking
-│   │   └── results/page.tsx       # Final results
-│   ├── globals.css
-│   └── Dockerfile
-├── docker-compose.yml
-├── .env.example
-└── README.md
-```
+
+## Concise résumé description
+
+> Built an explainable multi-agent résumé intelligence platform using LangGraph,
+> FastAPI, Next.js, and sentence-transformers; orchestrated six contract-validated
+> agents, implemented hybrid exact/semantic skill matching with auditable
+> weighting, and streamed worker progress through thread-safe SSE.

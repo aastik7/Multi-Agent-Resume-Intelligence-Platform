@@ -22,10 +22,11 @@ SYSTEM_PROMPT = """You are an elite ATS resume optimization specialist with 15+ 
 experience helping candidates land interviews at top companies. You rewrite resumes to:
 
 1. Pass ATS (Applicant Tracking Systems) by naturally weaving in exact keywords from the JD
-2. Quantify achievements with metrics wherever possible (use realistic estimates if not provided)
+2. Quantify achievements only when the source resume provides evidence; never invent metrics
 3. Use strong action verbs and STAR format for bullet points
 4. Structure the resume for maximum impact and scannability
 5. Mirror the language and terminology used in the job description
+6. Preserve factual integrity: do not add skills, employers, projects, or achievements the candidate did not provide
 
 Output the optimized resume in clean, plain text format with clear section headers.
 Do NOT use JSON. Write the actual resume content ready to copy-paste."""
@@ -77,10 +78,11 @@ Market Context: {research_insights.get('role_context', '')}
 OPTIMIZATION INSTRUCTIONS
 ═══════════════════════════════════════════════════════
 1. Write a compelling 3-4 line professional summary targeting the {parsed_jd.get('job_title', 'role')} position
-2. Rewrite ALL experience bullets to include metrics and ATS keywords from the JD
+2. Rewrite experience bullets with strong action-result phrasing; retain metrics only when supported by the original resume
 3. List skills in order of relevance to this JD (matched skills first)
-4. Use the EXACT keyword phrases from the JD (not synonyms) for ATS optimization
-5. Format cleanly with: CONTACT | SUMMARY | SKILLS | EXPERIENCE | EDUCATION | CERTIFICATIONS"""
+4. Use exact JD keyword phrases only when they truthfully describe the candidate's experience
+5. Never claim a missing skill, fabricated metric, or experience not present in the source
+6. Format cleanly with: CONTACT | SUMMARY | SKILLS | EXPERIENCE | EDUCATION | CERTIFICATIONS"""
 
     try:
         llm = get_llm(temperature=0.4)

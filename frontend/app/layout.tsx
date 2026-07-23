@@ -1,13 +1,10 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
-
-const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "ResumeAI — Multi-Agent Resume Intelligence Platform",
   description:
-    "AI-powered resume analysis, skill gap detection, and ATS optimization using a LangGraph multi-agent pipeline.",
+    "Explainable resume analysis, hybrid skill matching, and evidence-grounded ATS optimization using a LangGraph multi-agent pipeline.",
   keywords: "resume, AI, ATS, job application, skill gap, cover letter",
 };
 
@@ -18,7 +15,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="dark">
-      <body className={inter.className}>{children}</body>
+      <body>{children}</body>
     </html>
   );
 }

@@ -6,7 +6,7 @@ import { useDropzone } from "react-dropzone";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Upload, FileText, Briefcase, ChevronRight, Brain,
-  Search, BarChart3, Zap, X, ArrowRight, Cpu, Globe,
+  BarChart3, Zap, X, ArrowRight, Cpu, Globe,
   Sparkles, Check, FileSearch,
 } from "lucide-react";
 import { AnimatedGridPattern } from "@/components/ui/animated-grid-pattern";
@@ -39,8 +39,8 @@ const FEATURES = [
   },
   {
     icon: BarChart3,
-    name: "Cosine Similarity Scoring",
-    description: "sentence-transformers all-MiniLM-L6-v2 embeddings compute semantic skill overlap — not just keyword matching.",
+    name: "Explainable Hybrid Scoring",
+    description: "Exact matches plus MiniLM embeddings detect semantic overlap, with an auditable required-vs-preferred score breakdown.",
     gradient: "from-emerald-500/20 to-teal-500/20",
     border: "border-emerald-500/20",
     iconColor: "text-emerald-400",
@@ -49,7 +49,7 @@ const FEATURES = [
   {
     icon: Zap,
     name: "ATS-Optimized Output",
-    description: "STAR-format bullets, injected JD keywords, editable resume + cover letter — cutting tailoring time by 90%.",
+    description: "Evidence-grounded STAR-style bullets, truthful JD keyword alignment, and editable resume + cover letter output.",
     gradient: "from-amber-500/20 to-orange-500/20",
     border: "border-amber-500/20",
     iconColor: "text-amber-400",

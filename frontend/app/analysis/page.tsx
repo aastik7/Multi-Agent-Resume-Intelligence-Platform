@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   CheckCircle2, Circle, Loader2, AlertCircle, ArrowRight,
-  Terminal, Cpu
+  Terminal
 } from "lucide-react";
 import { AnimatedGridPattern } from "@/components/ui/animated-grid-pattern";
 import { cn } from "@/lib/utils";
@@ -27,7 +27,7 @@ const AGENT_ORDER: Omit<AgentCard, "status">[] = [
   { key: "resume_parser", label: "Resume Parser", description: "Extracting skills, experience & education from your resume", icon: "📄" },
   { key: "jd_analyzer", label: "JD Analyzer", description: "Parsing job requirements and extracting ATS keywords", icon: "🔍" },
   { key: "web_researcher", label: "Web Researcher", description: "Searching Tavily for real-time market trends", icon: "🌐" },
-  { key: "skill_gap_analyzer", label: "Skill Gap Analyzer", description: "Computing cosine similarity and fit score", icon: "📊" },
+  { key: "skill_gap_analyzer", label: "Skill Gap Analyzer", description: "Computing explainable exact + semantic alignment", icon: "📊" },
   { key: "resume_generator", label: "Resume Generator", description: "Rewriting with ATS-optimized language & STAR bullets", icon: "✍️" },
   { key: "cover_letter_generator", label: "Cover Letter Gen.", description: "Crafting a personalized tailored letter", icon: "📝" },
 ];

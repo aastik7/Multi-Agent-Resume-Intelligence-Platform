@@ -13,9 +13,9 @@ import asyncio
 import json
 import logging
 import os
-import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import AsyncGenerator
 
 import fitz  # PyMuPDF
@@ -34,6 +34,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+APP_VERSION = "1.1.0"
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "5")) * 1024 * 1024
+MAX_TEXT_CHARS = int(os.getenv("MAX_TEXT_CHARS", "100000"))
+ALLOWED_UPLOAD_SUFFIXES = {".pdf", ".txt"}
+
 # ── In-memory stores (use Redis in production) ────────────────────────────────
 event_queues: dict[str, asyncio.Queue] = {}   # job_id → Queue of SSE events
 results_store: dict[str, dict] = {}           # job_id → final AgentState
@@ -45,13 +50,18 @@ executor = ThreadPoolExecutor(max_workers=4)
 app = FastAPI(
     title="Multi-Agent Resume Intelligence Platform",
     description="LangGraph-powered resume analysis, skill gap detection, and ATS optimization",
-    version="1.0.0",
+    version=APP_VERSION,
 )
 
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Tighten in production
-    allow_credentials=True,
+    allow_origins=allowed_origins,
+    allow_credentials="*" not in allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -61,10 +71,14 @@ app.add_middleware(
 
 def extract_text_from_pdf(file_bytes: bytes) -> str:
     """Extract plain text from a PDF file using PyMuPDF."""
-    doc = fitz.open(stream=file_bytes, filetype="pdf")
-    text = "\n".join(page.get_text() for page in doc)
-    doc.close()
-    return text.strip()
+    try:
+        with fitz.open(stream=file_bytes, filetype="pdf") as doc:
+            return "\n".join(page.get_text() for page in doc).strip()
+    except (fitz.FileDataError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="The uploaded PDF could not be read.",
+        ) from exc
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -80,7 +94,7 @@ async def health_check():
         "status": "healthy",
         "llm_provider": get_llm_provider_name(),
         "tavily_configured": tavily_configured,
-        "version": "1.0.0",
+        "version": APP_VERSION,
     }
 
 
@@ -90,11 +104,11 @@ async def get_provider():
     return {"provider": get_llm_provider_name()}
 
 
-@app.post("/api/analyze")
+@app.post("/api/analyze", status_code=202)
 async def start_analysis(
     job_description: str = Form(...),
     resume_text: str = Form(default=""),
-    resume_file: UploadFile = File(default=None),
+    resume_file: UploadFile | None = File(default=None),
 ):
     """
     Start the multi-agent analysis pipeline.
@@ -105,12 +119,24 @@ async def start_analysis(
     final_resume_text = resume_text.strip()
 
     if resume_file and resume_file.filename:
+        suffix = Path(resume_file.filename).suffix.lower()
+        if suffix not in ALLOWED_UPLOAD_SUFFIXES:
+            raise HTTPException(
+                status_code=415,
+                detail="Only PDF and plain-text resume files are supported.",
+            )
         file_bytes = await resume_file.read()
-        if resume_file.filename.lower().endswith(".pdf"):
+        if len(file_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Resume files must be {MAX_UPLOAD_BYTES // (1024 * 1024)} MB or smaller.",
+            )
+        if suffix == ".pdf":
             final_resume_text = extract_text_from_pdf(file_bytes)
         else:
             final_resume_text = file_bytes.decode("utf-8", errors="replace")
 
+    final_resume_text = final_resume_text.strip()
     if not final_resume_text:
         raise HTTPException(
             status_code=400,
@@ -123,6 +149,19 @@ async def start_analysis(
             detail="job_description is required.",
         )
 
+    if len(final_resume_text) > MAX_TEXT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Resume text must be {MAX_TEXT_CHARS:,} characters or fewer.",
+        )
+
+    cleaned_job_description = job_description.strip()
+    if len(cleaned_job_description) > MAX_TEXT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Job description must be {MAX_TEXT_CHARS:,} characters or fewer.",
+        )
+
     # ── Create job ────────────────────────────────────────────────────────────
     job_id = str(uuid.uuid4())
     event_queues[job_id] = asyncio.Queue()
@@ -132,15 +171,16 @@ async def start_analysis(
     # ── Run pipeline in background thread (non-blocking) ─────────────────────
     from backend.graph.pipeline import run_pipeline_sync
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     loop.run_in_executor(
         executor,
         run_pipeline_sync,
         job_id,
         final_resume_text,
-        job_description.strip(),
+        cleaned_job_description,
         event_queues,
         results_store,
+        loop,
     )
 
     return {

@@ -5,11 +5,11 @@ Extracts structured data (name, contact, skills, experience, education,
 certifications) from a raw resume string using the configured LLM.
 """
 
-import json
 import logging
 from langchain_core.messages import HumanMessage, SystemMessage
 from backend.llm_provider import get_llm
-from backend.models.schemas import AgentState
+from backend.models.schemas import AgentState, ParsedResume
+from backend.utils.structured_output import parse_model_output
 
 logger = logging.getLogger(__name__)
 
@@ -59,16 +59,7 @@ def run_resume_parser(state: AgentState) -> AgentState:
 
     try:
         response = llm.invoke(messages)
-        raw = response.content.strip()
-
-        # Strip markdown code fences if present
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        raw = raw.strip()
-
-        parsed = json.loads(raw)
+        parsed = parse_model_output(response.content, ParsedResume)
         logger.info("✅ Agent 1: Resume parsed successfully.")
         return {
             **state,

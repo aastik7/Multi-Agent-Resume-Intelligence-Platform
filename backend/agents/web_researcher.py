@@ -10,7 +10,10 @@ for the target role, and relevant industry context to augment the resume analysi
 
 import os
 import logging
-from backend.models.schemas import AgentState
+from datetime import datetime, timezone
+
+from backend.models.schemas import AgentState, ResearchInsights
+from backend.utils.structured_output import parse_model_output
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +58,9 @@ def run_web_researcher(state: AgentState) -> AgentState:
 
         client = TavilyClient(api_key=tavily_key)
 
+        current_year = datetime.now(timezone.utc).year
         queries = [
-            f"top in-demand skills for {job_title} 2024 2025",
+            f"top in-demand skills for {job_title} {current_year}",
             f"{job_title} {industry} job market trends hiring requirements",
             f"ATS keywords for {job_title} resume tips",
         ]
@@ -99,15 +103,7 @@ Return ONLY the JSON, no markdown."""
             HumanMessage(content=summary_prompt),
         ])
 
-        import json
-        raw = response.content.strip()
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        raw = raw.strip()
-
-        insights = json.loads(raw)
+        insights = parse_model_output(response.content, ResearchInsights)
         insights["sources"] = sources[:5]
 
         logger.info(f"✅ Agent 3: Web research complete. Found {len(insights.get('in_demand_skills', []))} trending skills.")
